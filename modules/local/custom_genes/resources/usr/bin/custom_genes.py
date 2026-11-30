@@ -22,7 +22,7 @@ warnings.filterwarnings("ignore")
 # PARAMETERS
 
 # set script version number
-VERSION = "0.0.1"
+VERSION = "0.0.2"
 
 # ====================================================================================================================
 #                                          MAIN FUNCTION
@@ -52,8 +52,8 @@ def main():
                         required=True, help="paths of existing count matrix files in h5 format (including file names)")
     parser.add_argument('-g', '--input-genelist', metavar='INPUT_CUSTOM_GENES', default="",
                         help="path of a .txt file containing a list of custom genes to plot (one gene per line, no header)")
-    parser.add_argument('-res', '--resolution',  dest='set_res', type=float, default=100,
-                        help="clustering resolution. By default, no resolution is considered.")
+    parser.add_argument('-res', '--resolution', dest='set_res', default='100',
+                        help="Comma-separated clustering resolutions; default 100 produces feature plots only")
     parser.add_argument('-r','--results', type=pathlib.Path, default=pathlib.Path('./'),
                         help="directory to save the results files (default is the current directory)")
     parser.add_argument('-v', '--version', action='version', version=VERSION)
@@ -67,7 +67,12 @@ def main():
     print("\n===== INPUT H5AD FILES =====")
     input_h5mu_file = args.input_h5mu_files
     input_genelist = args.input_genelist
-    set_res = args.set_res
+    try:
+        resolutions = list(dict.fromkeys(float(res.strip()) for res in args.set_res.split(',')))
+        if not all(np.isfinite(res) for res in resolutions):
+            raise ValueError
+    except ValueError:
+        parser.error('--resolution must contain comma-separated finite numbers')
 
     # print info on the available matrices
     print("Reading combined count matrix from the following file:")
@@ -121,11 +126,11 @@ def main():
         for gene in geneset:
             plt.figure(figsize=(45, 35))
             sc.pl.umap(gex, color=gene, title=f"Expression of {gene}", show=False)
-            pdf_feature.savefig()
+            pdf_feature.savefig(bbox_inches="tight", pad_inches=0.25)
             plt.close()
         plt.figure(figsize=(45, 35))
         sc.pl.umap(gex, color="geneset_score", title=f"{geneset_name} overall score", show=False)
-        pdf_feature.savefig()
+        pdf_feature.savefig(bbox_inches="tight", pad_inches=0.25)
         plt.close()
 
     print("\Features plots completed successfully.")
@@ -135,19 +140,41 @@ def main():
 # --------------------------------------------------------------------------------------------------------------------
     # Producing dotplot and heatmap for custom gene set at specified resolution
     print("\n===== HEATMAP, VIOLIN AND DOTPLOT =====")
-    if set_res != 100:
+    for set_res in resolutions:
+        if set_res == 100:
+            continue
         cluster_key = "leiden_{}".format(set_res)
         if cluster_key not in gex.obs.keys():
-            print("Clustering at resolution {} not found. Exiting.".format(set_res))
-            return
+            print("Clustering at resolution {} not found. Skipping.".format(set_res))
+            continue
 
         # Dotplot
         dotplot_pdf = f"{geneset_name}_dotplot_r{set_res}.pdf"
         with PdfPages(os.path.join(args.results, dotplot_pdf)) as pdf_dotplot:
-            plt.figure(figsize=(55, 35))
-            sc.pl.dotplot(gex, var_names=geneset, groupby=cluster_key, show=False, standard_scale='var', title=f"{geneset_name}")
-            pdf_dotplot.savefig()
-            plt.close()
+            # Set the size on Scanpy's figure
+            n_clusters = gex.obs[cluster_key].nunique()
+            dp = sc.pl.dotplot(
+                gex, var_names=geneset, groupby=cluster_key,
+                standard_scale='var', return_fig=True,
+                figsize=(max(6, 0.35 * len(geneset) + 2),
+                         max(4, 0.28 * n_clusters + 1.8)),
+            )
+            dp.style(largest_dot=120)
+            dp.legend(width=1.3,
+                      size_title="Cells expressing\n(%)",
+                      colorbar_title="Scaled mean\nexpression")
+            dp.make_figure()
+            axes = dp.get_axes()
+            axes["mainplot_ax"].tick_params(axis="both", labelsize=9)
+            for label in axes["mainplot_ax"].get_xticklabels():
+                label.set_rotation(90)
+            for name in ("size_legend_ax", "color_legend_ax"):
+                if name in axes:
+                    axes[name].tick_params(labelsize=8)
+                    axes[name].title.set_fontsize(8)
+            dp.fig.suptitle(geneset_name, fontsize=12, y=1.02)
+            pdf_dotplot.savefig(dp.fig, bbox_inches="tight", pad_inches=0.25)
+            plt.close(dp.fig)
         print("\Dotplot completed successfully.")
 
         # Heatmap
@@ -156,7 +183,7 @@ def main():
             plt.figure(figsize=(45, 55))
             sc.pl.heatmap(gex, var_names=geneset, groupby=cluster_key, show_gene_labels=True, show=False)
             plt.title(f"{geneset_name}")
-            pdf_heatmap.savefig()
+            pdf_heatmap.savefig(bbox_inches="tight", pad_inches=0.25)
             plt.close()
         print("\Heatmap completed successfully.")
 
@@ -167,12 +194,12 @@ def main():
                 plt.figure(figsize=(45, 35))
                 sc.pl.violin(gex, keys=gene, groupby=cluster_key, show=False)
                 plt.title(f"Expression of {gene}")
-                pdf_violin.savefig()
+                pdf_violin.savefig(bbox_inches="tight", pad_inches=0.25)
                 plt.close()
             plt.figure(figsize=(45, 35))
             sc.pl.violin(gex, keys="geneset_score", groupby=cluster_key, show=False)
             plt.title(f"{geneset_name} overall score")
-            pdf_violin.savefig()
+            pdf_violin.savefig(bbox_inches="tight", pad_inches=0.25)
             plt.close()
         print("\Violin plot completed successfully.")
 
