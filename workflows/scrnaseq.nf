@@ -29,7 +29,7 @@ include { DOUBLETS_QUALITYFILTERING                         } from '../subworkfl
 include { NORMALIZATION_AND_HVG                             } from '../subworkflows/local/normalization_and_hvg'
 include { CELL_ANNOTATION                                   } from '../modules/local/cellannotation'
 include { INTEGRATION_MODALITIES                            } from '../subworkflows/local/integration_modalities'
-include { CLUSTERING                                        } from '../modules/local/clustering'
+include { CLUSTER_LABELS; CLUSTERING                        } from '../modules/local/clustering'
 include { CLUSTREE                                          } from '../modules/local/clustree'
 include { ENRICH_MARKERS                                    } from '../modules/local/enrich_markers'
 include { CUSTOM_GENES                                      } from '../modules/local/custom_genes'
@@ -611,8 +611,16 @@ workflow SCRNASEQ {
     //
     // MODULES: Run clustering for GEX
     //
-    CLUSTERING (
+    CLUSTER_LABELS (
         INTEGRATION_MODALITIES.out.h5mu_out,
+        params.resolution_min,
+        params.resolution_max
+    )
+    ch_versions = ch_versions.mix(CLUSTER_LABELS.out.versions)
+
+    // Marker discovery and plotting run alongside analyses that only need labels.
+    CLUSTERING (
+        CLUSTER_LABELS.out.h5mu,
         params.resolution_min,
         params.resolution_max,
         params.top_n_markers
@@ -623,7 +631,7 @@ workflow SCRNASEQ {
     // MODULES: Plot clustree graph
     //
     CLUSTREE (
-        CLUSTERING.out.metadata_final
+        CLUSTER_LABELS.out.metadata_final
     )
     ch_versions = ch_versions.mix(CLUSTREE.out.versions)
 
@@ -654,22 +662,13 @@ workflow SCRNASEQ {
     //
     if ( params.custom_geneset ) {
         ch_custom_geneset = Channel.fromList(params.custom_geneset.split(',').flatten())
-
-        if ( params.resolution ) {
-            resolution_ch
-                .combine( ch_custom_geneset )
-                .map{ res, genes -> [["res": res, "genes": genes], res, genes] }
-                .set { ch_res_geneset }
-        } else {
-            // if no resolution is provided, use 100 as fake resolution
-            fake_res = 100
-            ch_res_geneset = ch_custom_geneset.map { genes ->
-                [["res": fake_res, "genes": genes], fake_res, genes]
-            }
-        }
+            .map { genes -> file(genes.trim(), checkIfExists: true) }
+        // One task per matrix and gene set; score and feature plots are shared across resolutions.
+        custom_resolutions = params.resolution ? params.resolution.toString() : '100'
         CUSTOM_GENES (
-            CLUSTERING.out.h5mu.collect(),
-            ch_res_geneset
+            CLUSTER_LABELS.out.h5mu
+                .combine(ch_custom_geneset)
+                .map { meta, matrix, genes -> tuple(meta, matrix, genes, custom_resolutions) }
         )
         ch_versions = ch_versions.mix(CUSTOM_GENES.out.versions)
     }
@@ -689,7 +688,7 @@ workflow SCRNASEQ {
         resolution_ch = Channel.fromList(params.resolution.toString().split(',').flatten())
 
         DIFFERENTIAL_ABUNDANCE(
-            CLUSTERING.out.h5mu
+            CLUSTER_LABELS.out.h5mu
                 .combine(ch_diff_abundance_comparisons)
                 .combine(resolution_ch)
         )
@@ -704,7 +703,7 @@ workflow SCRNASEQ {
         ch_resolution = Channel.fromList(params.resolution.toString().split(',').flatten())
 
         PSEUDOBULK_ANALYSIS(
-            CLUSTERING.out.h5mu,
+            CLUSTER_LABELS.out.h5mu,
             ch_resolution,
             ch_pseudobulk_group,
             ch_pseudobulk_comparisons,
@@ -721,7 +720,7 @@ workflow SCRNASEQ {
 
         ch_resolution = Channel.fromList(params.resolution.toString().split(',').flatten())
 
-        CLUSTERING.out.h5mu
+        CLUSTER_LABELS.out.h5mu
             .combine(ch_liana_method)
             .combine(ch_liana_resource)
             .combine(ch_resolution)

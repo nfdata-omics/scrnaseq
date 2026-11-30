@@ -28,6 +28,17 @@ VERSION = "0.0.1"
 #                                          MAIN FUNCTION
 # ====================================================================================================================
 
+def save_outputs(mdata, gex, output, output_csv):
+    """Save cluster labels immediately, or the final matrix including markers."""
+    mdata.mod['gex'] = gex
+    mdata.update()
+    df = pd.DataFrame(gex.obsm["X_umap"], index=gex.obs_names).rename(columns={0: "X_UMAP", 1: "Y_UMAP"})
+    df = df.join(gex.obs)
+    df.index.name = 'cell_barcodes'
+    df.to_csv(output_csv)
+    mdata.write(output)
+
+
 def main():
     """
     This function clusters single-cell data at different resolution levels.
@@ -65,6 +76,8 @@ def main():
                         help="number of top marker genes to save for each cluster (default is 10)")
     parser.add_argument('-r','--results', type=pathlib.Path, default=pathlib.Path('./'),
                         help="directory to save the results files (default is the current directory)")
+    parser.add_argument('--stage', choices=['all', 'labels', 'reports'], default='all',
+                        help="Run all steps, only cluster assignment, or reports from existing cluster labels")
     parser.add_argument('-v', '--version', action='version', version=VERSION)
     args = parser.parse_args()
 
@@ -104,10 +117,11 @@ def main():
     # Double assignment is needed in order to keep both the annotations (symbols and ids)
     print("\n===== GEX MODALITY DATA =====")
     gex = mdata.mod['gex']
-    gex.var['gene_id'] = gex.var.index.astype(str)
-    gex.var_names = gex.var['gene_symbols'].astype(str)
-    gex.var.index.name = None
-    gex.var['gene_symbols'] = gex.var.index.astype(str)
+    if args.stage != 'reports':
+        gex.var['gene_id'] = gex.var.index.astype(str)
+        gex.var_names = gex.var['gene_symbols'].astype(str)
+        gex.var.index.name = None
+        gex.var['gene_symbols'] = gex.var.index.astype(str)
 
 # --------------------------------------------------------------------------------------------------------------------
 #                                 CLUSTERING
@@ -128,7 +142,13 @@ def main():
         if "leiden_{}".format(res) in gex.obs:
             print("leiden_{}".format(res) + " already exists... going on with next resolution.")
             continue
+        if args.stage == 'reports':
+            raise ValueError(f"Missing leiden_{res}; run the labels stage first.")
         sc.tl.leiden(gex, resolution=res, key_added="leiden_{}".format(res))
+
+    if args.stage == 'labels':
+        save_outputs(mdata, gex, output, output_csv)
+        return
 
 # --------------------------------------------------------------------------------------------------------------------
 #                           COMPUTE MARKER GENES FOR EACH RESOLUTION AND FOR EACH CLUSTER
@@ -186,21 +206,12 @@ def main():
 #                           SAVE GEX DATA INTO MUDATA OBJECT
 # --------------------------------------------------------------------------------------------------------------------
     print("\n===== SAVING GEX DATA INTO MUDATA FILE =====")
-    mdata.mod['gex'] = gex
-    mdata.update()
 
 # --------------------------------------------------------------------------------------------------------------------
 #                           SAVE OUTPUT FILE
 # --------------------------------------------------------------------------------------------------------------------
-    df = pd.DataFrame(gex.obsm["X_umap"], index=gex.obs_names).rename(columns={0: "X_UMAP", 1: "Y_UMAP"})
-    df = df.join(gex.obs)
-    df.index.name = 'cell_barcodes'
-    print("Saving csv table with Harmony corrected UMAP coordinates for each cell and Leiden ID {}".format(output_csv))
-    df.to_csv(output_csv)
-    print("Done!")
-
-    print("Saving h5ad data to file {}".format(output))
-    mdata.write(output)
+    print(f"Saving metadata to {output_csv} and matrix to {output}")
+    save_outputs(mdata, gex, output, output_csv)
     print("Done!")
 
 
