@@ -153,7 +153,7 @@ def main():
             # Heatmap
             print("\nPlotting top marker genes heatmap for resolution {}".format(res))
             plt.figure(figsize=(45, 55))
-            sc.pl.heatmap(gex, var_names=top_genes, groupby="leiden_{}".format(res), show=False, cmap='viridis')
+            sc.pl.heatmap(gex, var_names=top_genes, groupby="leiden_{}".format(res), standard_scale="var", show=False, cmap='viridis')
             plt.title(f"Top {top_n} marker genes – resolution {res}")
             pdf_heatmap.savefig(bbox_inches="tight", dpi=300)
             plt.close()
